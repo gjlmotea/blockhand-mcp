@@ -1,7 +1,7 @@
 import { posix, win32 } from 'node:path';
 
 export const MCP_NAME = 'minecraft-edu';
-export const REQUIRED_NODE_VERSION = '24.21.0';
+export const REQUIRED_NODE_VERSION = '24.22.3';
 
 export const REQUIRED_ENV = Object.freeze({
   MINECRAFT_EDU_WS_HOST: '127.0.0.1',

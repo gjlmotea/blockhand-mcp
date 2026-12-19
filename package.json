@@ -1,6 +1,6 @@
 {
   "name": "@gjlmotea/blockhand-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "BlockHand: MCP server for Minecraft Education Edition over the official /connect (/wsserver) WebSocket. No add-on or behavior pack needed. Agent robot control, 24 build shapes merged into minimal /fill commands, block reading, region comparison and game events.",
   "keywords": [
@@ -86,6 +86,7 @@
     "@types/node": "22.20.1",
     "@types/ws": "8.18.1",
     "typescript": "7.0.2",
+    "vite": "8.1.7",
     "vitest": "4.1.12"
   }
 }

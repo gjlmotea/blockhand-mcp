@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: "24.21.0"
+  NODE_VERSION: "24.22.3"
   PNPM_VERSION: "11.17.0"
   NPM_MIN_VERSION: "11.5.1"
   MCP_PUBLISHER_VERSION: "1.8.1"

@@ -146,6 +146,7 @@ corepack pnpm run doctor          # 加 --client=claude 等可檢查其他 clien
 - server 已正確註冊時什麼都不做，所以重跑是安全的。
 - 已有同名但內容不同的項目時，停下來列出差異，不覆蓋別人的設定。
 - 只透過各 client 官方的 `mcp add`／`mcp remove` 指令寫入，從不直接改設定檔。
+- 註冊的是 `scripts/launch-mcp.mjs`，不是 `dist/index.js`。`dist/` 不進 git，重新 clone 或 `git clean -X` 都會讓它消失；build 不在時，launcher 會先自己 build（輸出走 stderr；好幾個 session 同時啟動時只有一個 build，其他等它）。build 只是比原始碼舊時不動它，由 `doctor` 回報。
 
 移除用 `corepack pnpm run uninstall:claude`（或 `uninstall:codex` 等）。無法確認屬於這份 clone 的項目，它拒絕移除。
 
@@ -156,11 +157,11 @@ corepack pnpm run doctor          # 加 --client=claude 等可檢查其他 clien
 | Gemini CLI | `~/.gemini/settings.json`（user scope） | 重開 CLI |
 | Grok CLI | `~/.grok/config.toml` | 重開 CLI |
 
-要手動註冊時，讓 client 執行 `<NODE> <REPO>/dist/index.js`：`<NODE>` 是 `node -p "process.execPath"` 印出的絕對路徑，`<REPO>` 是這份 clone 的絕對路徑。Claude Code 與 Gemini CLI 放 command 的位置不同：
+要手動註冊時，讓 client 執行 `<NODE> <REPO>/scripts/launch-mcp.mjs`：`<NODE>` 是 `node -p "process.execPath"` 印出的絕對路徑，`<REPO>` 是這份 clone 的絕對路徑。Claude Code 與 Gemini CLI 放 command 的位置不同：
 
 ```bash
-claude mcp add blockhand --scope user -- <NODE> <REPO>/dist/index.js
-gemini mcp add --scope user blockhand <NODE> <REPO>/dist/index.js
+claude mcp add blockhand --scope user -- <NODE> <REPO>/scripts/launch-mcp.mjs
+gemini mcp add --scope user blockhand <NODE> <REPO>/scripts/launch-mcp.mjs
 ```
 
 Claude Code 要在 command 前面加 `--`。Gemini CLI 的 command 直接接在名稱後面（`gemini mcp add [options] <name> <commandOrUrl> [args...]`），在那裡加 `--` 反而會讓它找不到 command。Gemini 只有在 command 之後、伺服器引數跟它自己的選項撞名時才需要 `--`，而 BlockHand 不帶任何引數。Gemini 的預設 scope 是 project，要全域可用請加 `--scope user`。Claude Code 的預設 scope 是 local；`--scope project` 會寫出可分享的 `.mcp.json`，整班共用時很方便。出處：[Claude Code](https://code.claude.com/docs/en/mcp)、[Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)。
@@ -258,6 +259,7 @@ Agent 的方向是相對它自己面向的方向，不是東南西北。
 
 - 換 session、換模型或換 AI 工具，都不會斷開遊戲連線。
 - 正常載入時，`/reload all`、換到別的世界、回到主選單再進世界都不會斷線。回到主選單時連線還在，但每條指令都會回「不明的指令」（Unknown command）。主選單與世界清單沒有聊天列，所以 `/connect` 只能在世界裡打。
+  - 例外（Windows Education 1.26.33 實測）：包放在世界資料夾裡（不是開發包）的世界，橋接送的 `reload all` 每次都會斷線（4 次都是）。重載後先看 `mc_status`；`connected` 是 false，就等遊戲回到世界再打一次 `/connect`。
 - 只有重開 Minecraft 後，或中樞那端關閉連線（聊天列顯示連線已關閉）時，才要重打 `/connect`。
 - **已經連著時不必再打 `/connect`。** 再打一次什麼都不會顯示，看起來像卡住；打字和指令都照常運作。
 - `mc_run_command` 可以送 `reload all`。開發包的腳本、行為包 JSON 與自訂方塊用這個方式就會重載。資源包（貼圖、語言檔）會不會也這樣重載，在測過的兩個環境結果不同、原因未明：一台 Windows 上修改與新增的語言字串、換掉的物品貼圖都跟著重載；一台 macOS 上改過的語言檔沒有。所以 AI 照這個順序做：送 `reload all`，等遊戲回到世界（這段時間不送別的指令），再驗（用帶 `translate` 的 `titleraw` 看用戶端解析出什麼、看貼圖）。新內容沒出來，才由 AI 自己在遊戲聊天列打 `/reload all`。
@@ -299,6 +301,7 @@ Windows 上的實務：
 - 這個套件附了一個 Windows 的背景送鍵工具 `blockhand-keys`（`npx -p @gjlmotea/blockhand-mcp blockhand-keys --help`；從原始碼裝的用 `node scripts/game-keys.mjs --help`）。它用 Win32 `PostMessage`（`WM_KEYDOWN`、`WM_KEYUP`、`WM_CHAR`）把鍵盤訊息貼進遊戲視窗，不改焦點，也不送滑鼠。
   - `--probe` 找出遊戲視窗，什麼都不送。開了好幾個遊戲時加 `--pid`。
   - `--open-chat` 按 `T`；截圖確認聊天列開了，再用 `--send "/reload all"` 打字並按 Enter。`--chat` 兩步一起做，只在遊戲畫面沒開任何介面或選單時用。
+  - Education 1.26.33（Windows）實測：別的程式（Claude 桌面版）在前景時，`--open-chat` 開得了聊天列，`--send` 的字卻進不了輸入框；把遊戲切到前景後 `--chat` 一次就成功。字打不進去時，這一步要用前景：切到遊戲、送出、馬上切回去。
   - `--keys escape`、`--keys down,return`、`--keys shift+tab` 等用來操作選單。
   - 前景視窗沒變時會印 `focus_unchanged=True`。輸出只代表排進了什麼，不代表遊戲做了什麼，要看畫面或透過 BlockHand 確認。正在送鍵時再呼叫一次會回 `ERROR=busy`；這個鎖只管單次呼叫，開聊天列→截圖→送出之間別的 AI 還是插得進來，所以同一時間只讓一個 AI 操作遊戲畫面。
   - 只對教育版送鍵：執行檔的產品名稱必須是 `Minecraft Education`（一般版 Bedrock 的行程名稱一樣）。

@@ -146,6 +146,7 @@ The installers do more than write a config entry:
 - They do nothing when the server is already registered correctly, so re-running is safe.
 - When an entry with the same name exists but differs, they stop and show the difference instead of overwriting someone else's settings.
 - They write only through each client's official `mcp add` / `mcp remove` command, never by editing config files directly.
+- They register `scripts/launch-mcp.mjs`, not `dist/index.js`. `dist/` is not in git, so a fresh clone or a `git clean -X` removes it; when the build is missing, the launcher builds it first (output goes to stderr, and only one of several sessions starting at once builds while the others wait). A build that is merely older than the source is left alone; `doctor` reports that.
 
 Remove with `corepack pnpm run uninstall:claude` (or `uninstall:codex`, and so on). It refuses to remove entries it cannot identify as belonging to this checkout.
 
@@ -156,11 +157,11 @@ Remove with `corepack pnpm run uninstall:claude` (or `uninstall:codex`, and so o
 | Gemini CLI | `~/.gemini/settings.json` (user scope) | Restart the CLI |
 | Grok CLI | `~/.grok/config.toml` | Restart the CLI |
 
-To register by hand, point the client at `<NODE> <REPO>/dist/index.js`, where `<NODE>` is the absolute path from `node -p "process.execPath"` and `<REPO>` is the absolute path of the checkout. Claude Code and Gemini CLI place the command differently:
+To register by hand, point the client at `<NODE> <REPO>/scripts/launch-mcp.mjs`, where `<NODE>` is the absolute path from `node -p "process.execPath"` and `<REPO>` is the absolute path of the checkout. Claude Code and Gemini CLI place the command differently:
 
 ```bash
-claude mcp add blockhand --scope user -- <NODE> <REPO>/dist/index.js
-gemini mcp add --scope user blockhand <NODE> <REPO>/dist/index.js
+claude mcp add blockhand --scope user -- <NODE> <REPO>/scripts/launch-mcp.mjs
+gemini mcp add --scope user blockhand <NODE> <REPO>/scripts/launch-mcp.mjs
 ```
 
 Claude Code wants `--` before the command. Gemini CLI takes the command right after the name (`gemini mcp add [options] <name> <commandOrUrl> [args...]`); a `--` there would leave it without a command. Gemini only needs `--` after the command, in front of server arguments that collide with its own options, and BlockHand takes no arguments. Gemini's default scope is project, so use `--scope user` to make it global. Claude Code's default scope is local; `--scope project` writes a shareable `.mcp.json`, which is handy for a whole class. Sources: [Claude Code](https://code.claude.com/docs/en/mcp), [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md).
@@ -258,6 +259,7 @@ All AI sessions on one machine (desktop apps, CLIs, IDEs, parallel tasks) share 
 
 - Switching sessions, models or AI tools does not drop the game connection.
 - `/reload all`, moving to another world, and going back to the main menu and into a world again do not drop it either during a normal load. At the main menu the connection stays open, but every command answers "Unknown command". The main menu and the world list have no chat bar, so `/connect` can only be typed inside a world.
+  - Exception seen on Windows Education 1.26.33: in a world whose packs are stored inside the world folder (not development packs), every `reload all` sent through the bridge closed the connection (4 of 4). After a reload, check `mc_status`; if `connected` is false, type `/connect` again once the game is back in the world.
 - You only need to type `/connect` again after restarting Minecraft, or after the hub side closes the connection (the chat shows "Connection closed").
 - **You do not need to type `/connect` while connected.** Doing so shows nothing at all, which looks like a hang; typing and commands keep working as usual.
 - `mc_run_command` can send `reload all`. For development packs, scripts, behavior pack JSON and custom blocks reload this way. Whether resource packs (textures, language files) also reload this way has differed between the two setups tested, cause unknown: a Windows machine reloaded changed and added language strings and changed item textures, a macOS machine did not reload a changed language file. So the agent works in this order: send `reload all`, wait until the game is back in the world (send nothing else meanwhile), then check (a `titleraw` with a `translate` component shows what the client resolves; look at a texture). Only if the new content is missing does it type `/reload all` in the game chat itself.
@@ -299,6 +301,7 @@ Practical notes from Windows:
 - This package ships a background key tool for Windows, `blockhand-keys` (`npx -p @gjlmotea/blockhand-mcp blockhand-keys --help`, or `node scripts/game-keys.mjs --help` in a source checkout). It posts keyboard messages to the game window with Win32 `PostMessage` (`WM_KEYDOWN`, `WM_KEYUP`, `WM_CHAR`), which never changes focus, and it sends no mouse input.
   - `--probe` finds the game window and sends nothing. With several games open, pass `--pid`.
   - `--open-chat` presses `T`; take a screenshot to confirm the chat bar opened, then `--send "/reload all"` types into it and presses Enter. `--chat` does both at once; use it only when the game shows no screen or menu.
+  - Seen on Education 1.26.33 (Windows): while another app (the Claude desktop app) was in the foreground, `--open-chat` opened the chat bar but the text from `--send` never reached the input field. With the game brought to the foreground, `--chat` worked at once. If typing does not arrive, that step needs the foreground: switch to the game, send, and switch straight back.
   - `--keys escape`, `--keys down,return`, `--keys shift+tab` and so on drive the menus.
   - It prints `focus_unchanged=True` when the foreground window did not change. Its output says what was queued, not what the game did, so confirm on screen or through BlockHand. A second call while one is sending gets `ERROR=busy`; that lock covers one call, so between calls (open the chat bar, screenshot, send) another agent could still type. Let only one agent drive the game screen at a time.
   - It only targets the Education edition: the executable must report the product name `Minecraft Education` (regular Bedrock runs under the same process name).

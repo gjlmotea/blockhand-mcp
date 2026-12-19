@@ -3,5 +3,5 @@ allowBuilds:
 nodeLinker: hoisted
 verifyDepsBeforeRun: false
 overrides:
-  vite: 8.2.4
+  vite: 8.1.7
   source-map-js: 1.2.2
