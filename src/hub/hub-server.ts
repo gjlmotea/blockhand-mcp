@@ -10,10 +10,13 @@ import { composeRuntime, type RuntimeConfig } from '../composition.js';
 import { log } from '../logger.js';
 import type { MinecraftConnection } from '../ports/minecraft-connection.js';
 import { createMcpServer } from '../server/create-server.js';
+import { spawnHub } from './proxy.js';
 import {
   buildId,
+  diskBuildId,
   newToken,
   removeHubState,
+  shouldRetireFor,
   tokenMatches,
   writeHubState,
   type HubHealth,
@@ -36,7 +39,12 @@ export interface HubHandle {
   readonly state: HubState;
   readonly close: (reason: string) => Promise<void>;
   readonly closed: Promise<void>;
+  /** Why the hub closed, once it has; runHub starts a successor after a retirement. */
+  readonly closeReason: () => string | null;
 }
+
+/** The hub closes with this reason when a newer build landed on disk while no game was connected. */
+export const RETIRE_REASON = 'newer-build-on-disk';
 
 interface Session {
   readonly transport: StreamableHTTPServerTransport;
@@ -88,6 +96,8 @@ export async function startHub(options: {
   readonly config: RuntimeConfig;
   readonly settings: HubSettings;
   readonly connection?: MinecraftConnection;
+  /** Reads the build id on disk; tests replace it. */
+  readonly diskBuild?: () => string | null;
 }): Promise<HubHandle | null> {
   const { version, config, settings } = options;
   const http = createServer();
@@ -116,6 +126,8 @@ export async function startHub(options: {
   let lastActivity = Date.now();
   let lastConnected = Date.now();
   let closing: Promise<void> | null = null;
+  let closedBecause: string | null = null;
+  const readDiskBuild = options.diskBuild ?? (() => diskBuildId());
   let markClosed = (): void => {};
   const closed = new Promise<void>((resolve) => {
     markClosed = resolve;
@@ -168,9 +180,15 @@ export async function startHub(options: {
       return;
     }
     if (request.method === 'POST' && path === '/shutdown') {
-      // Never drop a live game connection on another session's behalf.
-      if (runtime.service.status().connected) {
-        sendJson(response, 409, { ok: false, reason: 'game-connected' });
+      // Never drop a live game connection on another session's behalf. The owner can still
+      // restart a hub that holds one (?force=1), but never in the middle of a world write.
+      const force = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams.get('force') === '1';
+      if (runtime.service.status().connected && !force) {
+        sendJson(response, 409, { ok: false, reason: 'game-connected', hint: 'POST /shutdown?force=1 drops the game connection; the player then types /connect again' });
+        return;
+      }
+      if (lock.holder !== null) {
+        sendJson(response, 409, { ok: false, reason: 'write-in-progress', writer: lock.holder.session, tool: lock.holder.tool });
         return;
       }
       sendJson(response, 200, { ok: true });
@@ -231,6 +249,12 @@ export async function startHub(options: {
         lastConnected = now;
         return;
       }
+      // An update landed on disk (git pull, auto-update, rebuild) and no game is connected: hand
+      // over to a hub running the new build now instead of keeping the old code until idle exit.
+      if (lock.holder === null && shouldRetireFor(state.build, readDiskBuild())) {
+        void close(RETIRE_REASON);
+        return;
+      }
       if (now - lastActivity >= settings.idleMs && now - lastConnected >= settings.idleMs) void close('idle');
     },
     Math.max(250, Math.min(30_000, Math.floor(settings.idleMs / 4))),
@@ -238,6 +262,7 @@ export async function startHub(options: {
 
   function close(reason: string): Promise<void> {
     closing ??= (async () => {
+      closedBecause = reason;
       log('info', 'hub shutting down', { reason });
       clearInterval(housekeeping);
       // Remove the state file first so no new proxy attaches to a hub that is going away.
@@ -255,7 +280,7 @@ export async function startHub(options: {
   }
 
   writeHubState(settings.stateDir, state);
-  return { state, close, closed };
+  return { state, close, closed, closeReason: () => closedBecause };
 }
 
 /** Entry point of the detached hub process (`index.js --hub`). */
@@ -282,5 +307,15 @@ export async function runHub(version: string, config: RuntimeConfig, settings: H
   process.once('SIGINT', () => void active.close('SIGINT'));
   process.once('SIGTERM', () => void active.close('SIGTERM'));
   await active.closed;
+  if (active.closeReason() === RETIRE_REASON) {
+    // Start the successor right away so the fixed game port is answered again within seconds,
+    // instead of waiting for the next session keepalive to notice the hub is gone.
+    try {
+      spawnHub(settings);
+      log('info', 'started a hub on the newer build', {});
+    } catch (error) {
+      log('error', 'could not start the successor hub; the next session request will', { detail: detail(error) });
+    }
+  }
   process.exit(process.exitCode ?? 0);
 }

@@ -4,18 +4,21 @@
 // ignored files leaves the registered launcher with nothing to start, and the MCP client only
 // reports "connection closed". Rebuilding here turns that into a slower first start instead.
 //
-// Only a missing build is repaired: dist/index.js gone, or the build stamp gone (a build that
-// stopped half-way). A build that is merely older than the source is left alone, because
-// rebuilding under a running session would swap the code another session is using; the doctor
-// (scripts/blockhand.mjs) reports that case.
+// A missing build is always repaired: dist/index.js gone, or the build stamp gone (a build that
+// stopped half-way). A build that is older than the source (its stamp hash no longer matches the
+// inputs, for example after a git pull) is rebuilt when the caller asks for it: the launcher and
+// the background updater do. A running session is not affected, because every module is loaded
+// when it starts; the shared hub notices the new build on disk and retires itself once no game is
+// connected (src/hub/hub-server.ts). One student machine ran an eight-week-old build because only
+// a missing build used to count.
 //
 // Everything the build prints goes to stderr. stdout belongs to the MCP protocol.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { STAMP } from './build-inputs.mjs';
+import { STAMP, buildInputs } from './build-inputs.mjs';
 
 const LOCK_WAIT_MS = 180_000;
 const LOCK_STALE_MS = 300_000;
@@ -26,6 +29,23 @@ export function missingBuildReason(root, exists = existsSync) {
   if (!exists(join(root, 'dist', 'index.js'))) return 'dist/index.js is missing';
   if (!exists(join(root, STAMP))) return `${STAMP} is missing (an earlier build did not finish)`;
   return null;
+}
+
+/** Why the build no longer matches the source, or null when it does (or cannot be told). */
+export function staleBuildReason(root, { read = (path) => readFileSync(path, 'utf8'), inputs = buildInputs } = {}) {
+  let recorded;
+  try {
+    recorded = JSON.parse(read(join(root, STAMP))).hash;
+  } catch {
+    return null; // no stamp: missingBuildReason reports that case
+  }
+  let current;
+  try {
+    current = inputs(root).hash;
+  } catch {
+    return null;
+  }
+  return typeof recorded === 'string' && recorded !== current ? 'the build is older than the source' : null;
 }
 
 /** The three steps of `pnpm run build`, run with this Node so no pnpm is needed on PATH. */
@@ -70,9 +90,13 @@ export function ensureBuild(root, options = {}) {
     makeLock = (path) => mkdirSync(path),
     removeLock = (path) => rmdirSync(path),
     makeCacheDir = (path) => mkdirSync(path, { recursive: true }),
+    stale = () => null,
   } = options;
 
-  if (missingBuildReason(root, exists) === null) return { built: false };
+  const needed = () => missingBuildReason(root, exists) ?? stale();
+  const cacheDir = join(root, 'node_modules', '.cache');
+  const lock = join(cacheDir, 'blockhand-build.lock');
+  if (needed() === null && !exists(lock)) return { built: false };
 
   const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
   if (!exists(tsc)) {
@@ -81,8 +105,6 @@ export function ensureBuild(root, options = {}) {
     );
   }
 
-  const cacheDir = join(root, 'node_modules', '.cache');
-  const lock = join(cacheDir, 'blockhand-build.lock');
   makeCacheDir(cacheDir);
   const deadline = now() + LOCK_WAIT_MS;
   let announcedWait = false;
@@ -93,7 +115,6 @@ export function ensureBuild(root, options = {}) {
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error;
     }
-    if (missingBuildReason(root, exists) === null) return { built: false };
     let age;
     try {
       age = lockAge(lock);
@@ -118,7 +139,8 @@ export function ensureBuild(root, options = {}) {
   }
 
   try {
-    const reason = missingBuildReason(root, exists);
+    // Another process may have finished the build while this one waited for the lock.
+    const reason = needed();
     if (reason === null) return { built: false };
     log(`building the server first: ${reason}`);
     for (const step of buildSteps(root)) {

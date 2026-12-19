@@ -8,7 +8,7 @@ BlockHand gives AI agents hands and eyes inside **Minecraft Education Edition**.
 
 It talks to the game only through Minecraft Education's built-in `/connect` (`/wsserver`) WebSocket command. There is **no add-on, behavior pack, mod or Script API** to install in the game, nothing is injected into the game process, and no screen reading is involved. On a school computer, the only thing to install is the AI client.
 
-- **44 tools and 2 resources**: Agent robot control, world edits, 24 build shapes, blueprints, block reading, region comparison, symmetry checks and event subscription.
+- **46 tools and 2 resources**: Agent robot control, world edits, 24 build shapes, blueprints, block reading, region comparison, symmetry checks, event subscription, one-call reconnect and a list of the worlds saved on the computer.
 - **Fast building**: shapes are merged into the fewest possible `/fill` commands (a solid sphere of radius 8 goes from 2,000+ blocks to under 200 commands).
 - **Local by default**: the game WebSocket listens on `127.0.0.1` unless `MINECRAFT_EDU_WS_HOST` changes it, and no account or online service is involved.
 - **One fixed address**: every AI session on the machine shares one background hub, so the game always connects with `/connect 127.0.0.1:19131`.
@@ -142,11 +142,16 @@ corepack pnpm run doctor          # add --client=claude etc. to check another cl
 The installers do more than write a config entry:
 
 - They fill in the absolute path of this machine's Node, so desktop apps that cannot read nvm, Homebrew or your shell `PATH` still start the server.
-- Before changing any setting, they run a real MCP `initialize` with the exact command, arguments and environment they are about to save, and check that all 44 tools are there.
+- Before changing any setting, they run a real MCP `initialize` with the exact command, arguments and environment they are about to save, and check that all 46 tools are there.
 - They do nothing when the server is already registered correctly, so re-running is safe.
 - When an entry with the same name exists but differs, they stop and show the difference instead of overwriting someone else's settings.
 - They write only through each client's official `mcp add` / `mcp remove` command, never by editing config files directly.
-- They register `scripts/launch-mcp.mjs`, not `dist/index.js`. `dist/` is not in git, so a fresh clone or a `git clean -X` removes it; when the build is missing, the launcher builds it first (output goes to stderr, and only one of several sessions starting at once builds while the others wait). A build that is merely older than the source is left alone; `doctor` reports that.
+- They register `scripts/launch-mcp.mjs`, not `dist/index.js`. `dist/` is not in git, so a fresh clone or a `git clean -X` removes it; when the build is missing, or older than the source after a pull, the launcher builds it first (output goes to stderr, and only one of several sessions starting at once builds while the others wait).
+- Any release of Node 22 or newer runs the server (the same range as `engines` in `package.json`). Upgrading Node does not break a registration that still points at the previous release; the installer only notes when Node differs from the release this project is developed on.
+
+### Staying up to date
+
+A checkout cloned from GitHub keeps itself on the newest version. On every start the launcher runs a background check (at most once every 6 hours) that fetches, fast-forwards only, reinstalls dependencies when the lockfile changed, and rebuilds. It never delays the start, and it never touches local work: changes to tracked files, local commits or a branch without an upstream make it skip and log why, and untracked files (your own helper scripts) stay as they are. The running hub hands over to the new build once no game is connected, and starts its successor right away so port 19131 keeps answering. The result is logged in `~/.blockhand/update.log`; `node scripts/self-update.mjs --now` checks immediately, and `BLOCKHAND_AUTO_UPDATE=0` turns it off. A copy inside a larger repository is left to that repository; a copy installed from the package registry updates there (`npx -y @gjlmotea/blockhand-mcp@latest` always starts the newest).
 
 Remove with `corepack pnpm run uninstall:claude` (or `uninstall:codex`, and so on). It refuses to remove entries it cannot identify as belonging to this checkout.
 
@@ -168,12 +173,13 @@ Claude Code wants `--` before the command. Gemini CLI takes the command right af
 
 ## Tools
 
-### Connection and fallback (6)
+### Connection and fallback (7)
 
 | Tool | Purpose |
 |---|---|
 | `mc_status` | Bridge state, the `/connect` command, subscribed events, command counters. Check this first when anything fails |
 | `mc_await_connection` | Wait for the game to connect (up to 120 seconds per call) |
+| `mc_reconnect` | Reconnect the game without the player: on Windows it types the connect command in the game chat in the background, answers the trust prompt and waits; elsewhere it returns the key steps for the agent's own tools |
 | `mc_run_command` | One raw slash command, for anything without a dedicated tool |
 | `mc_run_commands` | Several raw commands in order |
 | `mc_undo_control` | Inspect, clear or configure single-step undo (off by default) |
@@ -196,9 +202,11 @@ Claude Code wants `--` before the command. Gemini CLI takes the command right af
 
 Agent directions are relative to the way the Agent is facing, not compass directions.
 
-### World (13)
+### World (14)
 
-`mc_set_block`, `mc_fill`, `mc_clone`, `mc_test_block`, `mc_read_block`, `mc_verify_reading`, `mc_compare_regions`, `mc_analyze_symmetry`, `mc_query_target`, `mc_summon`, `mc_world_settings` (time, weather, game rules, difficulty), `mc_structure` (save and load structures), `mc_ticking_area`.
+`mc_set_block`, `mc_fill`, `mc_clone`, `mc_test_block`, `mc_read_block`, `mc_verify_reading`, `mc_compare_regions`, `mc_analyze_symmetry`, `mc_query_target`, `mc_summon`, `mc_world_settings` (time, weather, game rules, difficulty), `mc_structure` (save and load structures), `mc_ticking_area`, `mc_worlds`.
+
+`mc_worlds` reads the save folders on this computer, without the game: every world's folder id, name, last write and size, the packs it registers and the packs embedded in its folder (only embedded packs travel with an exported `.mcworld`), and the one world written in the last few minutes, which is most likely the open one. On Windows it reads both save locations, the Microsoft Store edition's `LocalState` and the desktop edition's `Roaming` folder; the same folder id can hold different worlds in the two, and it flags that. A world joined on another computer is saved only on the host. Set `MINECRAFT_EDU_COM_MOJANG` when the `com.mojang` folder lives elsewhere.
 
 `mc_query_target` parses the JSON that `querytarget` returns. It is the way to find where the player or the Agent is before building.
 
@@ -258,9 +266,8 @@ Events go into a ring buffer that you read with a cursor. `dropped > 0` means po
 All AI sessions on one machine (desktop apps, CLIs, IDEs, parallel tasks) share a background **hub** that owns port 19131 and the single game connection. Each session's MCP server is a thin proxy to it. The first session that needs the hub starts it; every open session checks in once a minute, so port 19131 stays served while any session is open, and a hub that dies is restarted right away. The hub exits about 10 minutes after the last session and the game are both gone.
 
 - Switching sessions, models or AI tools does not drop the game connection.
-- `/reload all`, moving to another world, and going back to the main menu and into a world again do not drop it either during a normal load. At the main menu the connection stays open, but every command answers "Unknown command". The main menu and the world list have no chat bar, so `/connect` can only be typed inside a world.
-  - Exception seen on Windows Education 1.26.33: in a world whose packs are stored inside the world folder (not development packs), every `reload all` sent through the bridge closed the connection (4 of 4). After a reload, check `mc_status`; if `connected` is false, type `/connect` again once the game is back in the world.
-- You only need to type `/connect` again after restarting Minecraft, or after the hub side closes the connection (the chat shows "Connection closed").
+- Whether `/reload all` and moving to another world drop the connection depends on the setup. On some (macOS 1.26.x, development packs) they do not; on others they do: Windows Education 1.26.33 and 1.26.34 dropped it on world switches, and on reloads in worlds whose packs are stored inside the world folder. So check `connected` after every switch and reload, and call `mc_reconnect` when it is false. At the main menu the connection stays open, but every command answers "Unknown command". The main menu and the world list have no chat bar, so `/connect` can only be typed inside a world.
+- Otherwise `/connect` is needed again only after restarting Minecraft, or after the hub side closes the connection (the chat shows "Connection closed"). The first connection from a computer asks whether to trust the server; Up, then Return answers it, and `mc_reconnect` does that too.
 - **You do not need to type `/connect` while connected.** Doing so shows nothing at all, which looks like a hang; typing and commands keep working as usual.
 - `mc_run_command` can send `reload all`. For development packs, scripts, behavior pack JSON and custom blocks reload this way. Whether resource packs (textures, language files) also reload this way has differed between the two setups tested, cause unknown: a Windows machine reloaded changed and added language strings and changed item textures, a macOS machine did not reload a changed language file. So the agent works in this order: send `reload all`, wait until the game is back in the world (send nothing else meanwhile), then check (a `titleraw` with a `translate` component shows what the client resolves; look at a texture). Only if the new content is missing does it type `/reload all` in the game chat itself.
 - A script cannot connect the game: `/connect` run from a behavior pack script, whether as the player or as a dimension, is accepted but opened no connection in the setups tested, while `/connect` typed in the chat did. An in-game "connect" button therefore cannot replace typing it; the agent types it instead. While a load hangs, the bridge's 30-second keepalive probe keeps running, and after three unanswered probes in a row the bridge closes the connection.
@@ -277,7 +284,11 @@ BlockHand is built so that an agent can keep working without stopping to ask the
 - `/reload all` after changing a pack: send `reload all` with `mc_run_command`, wait until the game is back in the world, check that the new content arrived, and only if a resource pack change is missing, type `/reload all` in the game chat.
 - Leaving the world and entering it again.
 - Restarting Minecraft when a reload hangs on the loading screen (see [Troubleshooting](#troubleshooting)), or before a reload when the game process has been open for hours. The world was saved when the reload began.
-- Typing the `connectCommand` that `mc_status` reports whenever the game is not connected (check `connected` first; the port is not always 19131).
+- Reconnecting whenever the game is not connected: `mc_reconnect` (check `connected` first; the port is not always 19131).
+- Taking screenshots to see what the game shows, reading the game's own world and pack folders (`mc_worlds`), and fetching what a task needs.
+- When a step needs a web browser and the agent's tools reach browsers on several computers: listing them and using the one on the computer where Minecraft runs, never one on another computer.
+
+**Never, whoever asks:** putting passwords, account names, email addresses or other identifying details into commands, chat, files, logs or reports.
 
 **Only the player does:**
 
@@ -426,7 +437,7 @@ When a built-in command such as `time` answers "Unknown command", the tools add 
 - Commands sent over WebSocket are parsed with an older command version: `execute as @e … at @s run …` is a syntax error, use the legacy form `execute @e[...] ~ ~ ~ <command>`; in Education 1.26.x `summon` also rejects the rotation arguments, so summon first and turn the entity with `tp`. Add-on scripts calling `runCommand` are a different path; prefer the script API there instead of relying on either syntax.
 - Some responses arrive with a request ID that matches no request. When exactly one request is pending and no timeout has happened on the connection, the bridge may attribute the response by inference and logs it; after any timeout it only accepts exact matches. Modifying commands are never resent automatically.
 - Commands are sent one at a time with a queue of at most 64; anything beyond that is refused with `command-queue-full`, and queued commands that outlive their own timeout are dropped and reported as not sent.
-- After rebuilding, the running hub keeps the old version until it restarts; a hub restart drops the game connection.
+- A running hub keeps its build while a game is connected and hands over to a newer build on disk once no game is connected. `POST /shutdown` on the hub's control port refuses while a game is connected (409 `game-connected`) or a world write is in progress; `?force=1` restarts it anyway, after which the game has to reconnect.
 
 ## Development
 

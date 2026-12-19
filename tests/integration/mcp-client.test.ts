@@ -92,6 +92,7 @@ describe('MCP 工具面', () => {
       'mc_player_action',
       'mc_query_target',
       'mc_read_block',
+      'mc_reconnect',
       'mc_run_command',
       'mc_run_commands',
       'mc_set_block',
@@ -105,8 +106,9 @@ describe('MCP 工具面', () => {
       'mc_undo_control',
       'mc_verify_reading',
       'mc_world_settings',
+      'mc_worlds',
     ]);
-    expect(names).toHaveLength(44);
+    expect(names).toHaveLength(46);
   });
 
   it('mc_status 回報連線資訊', async () => {
@@ -429,7 +431,22 @@ describe('協作階梯寫在每個客戶端都看得到的地方', () => {
   it('連線前先看 connected，沒連上由 AI 照 connectCommand 自己打', async () => {
     const text = await instructionsText();
     expect(text).toContain('check connected in mc_status');
-    expect(text).toContain('type the connectCommand that mc_status reports, exactly as given, in the game chat yourself');
+    expect(text).toContain('When it is not connected, call mc_reconnect');
+    expect(text).toContain('Check connected again after every world switch and every reload');
+  });
+
+  it('新開的 AI 先讀到自己能做什麼：自己重連、重開、截圖、抓資源，只有登入找玩家', async () => {
+    const text = await instructionsText();
+    expect(text.indexOf('You run this game hands-off')).toBeLessThan(text.indexOf('Keep the player in control'));
+    for (const phrase of ['reconnect (mc_reconnect)', 'quit and restart a game that hangs', 'take screenshots', 'fetch the resources a task needs', 'signing in']) {
+      expect(text).toContain(phrase);
+    }
+  });
+
+  it('不把個人識別資訊寫進指令或報告，瀏覽器用這台電腦的', async () => {
+    const text = await instructionsText();
+    expect(text).toContain('Never put passwords, account names, email addresses or other identifying details');
+    expect(text).toContain('use the one on this computer (where Minecraft runs)');
   });
 
   it('講明主選單沒有聊天列', async () => {

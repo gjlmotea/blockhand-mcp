@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { RuntimeConfig } from '../../src/composition.js';
 import {
+  compareVersions,
+  diskBuildId,
   readHubSettings,
+  shouldRetireFor,
   readHubState,
   removeHubState,
   tokenMatches,
@@ -80,5 +83,36 @@ describe('hub settings', () => {
     expect(readHubState(dir)).toEqual(state);
     removeHubState(dir, 'mine');
     expect(readHubState(dir)).toBeNull();
+  });
+});
+
+describe('build versions', () => {
+  it('compares dotted versions numerically', () => {
+    expect(compareVersions('0.1.10', '0.1.9')).toBe(1);
+    expect(compareVersions('0.1.2', '0.1.2')).toBe(0);
+    expect(compareVersions('0.1.2', '0.2.0')).toBe(-1);
+    expect(compareVersions('0.1.0-test', '0.1.0')).toBe(0);
+  });
+
+  it('retires only for a different build that is not older', () => {
+    expect(shouldRetireFor('0.1.2+aaaa', '0.1.3+bbbb')).toBe(true);
+    expect(shouldRetireFor('0.1.2+aaaa', '0.1.2+bbbb')).toBe(true); // same version rebuilt from newer source
+    expect(shouldRetireFor('0.1.3+aaaa', '0.1.2+bbbb')).toBe(false);
+    expect(shouldRetireFor('0.1.2+aaaa', '0.1.2+aaaa')).toBe(false);
+    expect(shouldRetireFor('0.1.2+aaaa', null)).toBe(false);
+  });
+
+  it('reads the build on disk fresh, and reports none while the stamp is missing', () => {
+    const hash = 'c'.repeat(64);
+    const files: Record<string, string> = {};
+    const read = (path: string): string => {
+      const key = Object.keys(files).find((name) => path.endsWith(name));
+      if (key === undefined) throw new Error('ENOENT');
+      return files[key]!;
+    };
+    expect(diskBuildId(read)).toBeNull();
+    files['.build-inputs.json'] = JSON.stringify({ hash });
+    files['package.json'] = JSON.stringify({ version: '0.1.3' });
+    expect(diskBuildId(read)).toBe(`0.1.3+${'c'.repeat(16)}`);
   });
 });

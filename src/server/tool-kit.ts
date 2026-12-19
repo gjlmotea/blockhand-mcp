@@ -1,5 +1,6 @@
 import type { Coordinate } from '../domain/contracts.js';
 import type { BatchOutcome, CommandOutcome } from '../domain/contracts.js';
+import { outcomeHint } from '../domain/outcome.js';
 
 /**
  * MCP SDK 的 CallToolResult 帶有 `[x: string]: unknown` 索引簽章，而 interface
@@ -96,9 +97,9 @@ export function notInWorldHint(outcome: CommandOutcome): string {
 export function summarizeOutcome(outcome: CommandOutcome): string {
   const undoNote=outcome.undo ? ` ${outcome.undo.reason ?? ''} (backed up ${outcome.undo.storedBlocks} blocks / ${outcome.undo.snapshotCount} regions)` : '';
   if (outcome.ok) {
-    return (outcome.statusMessage ?? `Done: ${outcome.commandLine}`)+undoNote;
+    return (outcome.statusMessage ?? `Done: ${outcome.commandLine}`)+outcomeHint(outcome)+undoNote;
   }
-  return `Failed: ${outcome.commandLine} | ${outcome.statusMessage ?? 'the game gave no reason'}${notInWorldHint(outcome)}`+undoNote;
+  return `Failed: ${outcome.commandLine} | ${outcome.statusMessage ?? 'the game gave no reason'}${notInWorldHint(outcome) || outcomeHint(outcome)}`+undoNote;
 }
 
 export function summarizeBatch(batch: BatchOutcome, label: string): string {
@@ -106,7 +107,7 @@ export function summarizeBatch(batch: BatchOutcome, label: string): string {
   if (batch.ok) {
     return `${label}: all ${String(batch.succeeded)} commands succeeded in ${String(batch.elapsedMs)} ms.`+undoNote;
   }
-  const reason = (batch.firstFailure?.statusMessage ?? 'the game gave no reason') + (batch.firstFailure ? notInWorldHint(batch.firstFailure) : '');
+  const reason = (batch.firstFailure?.statusMessage ?? 'the game gave no reason') + (batch.firstFailure ? notInWorldHint(batch.firstFailure) || outcomeHint(batch.firstFailure) : '');
   return `${label}: ${String(batch.succeeded)}/${String(batch.issued)} succeeded, ${String(batch.failed)} failed. First failure: ${batch.firstFailure?.commandLine ?? 'unknown'} | ${reason}`+undoNote;
 }
 

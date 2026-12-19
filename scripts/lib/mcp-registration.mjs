@@ -1,7 +1,23 @@
 import { posix, win32 } from 'node:path';
 
 export const MCP_NAME = 'minecraft-edu';
+/**
+ * The Node release this project is developed and tested on (the workspace .nvmrc). Only the
+ * installer and doctor mention it; nothing refuses to run on another supported release.
+ */
 export const REQUIRED_NODE_VERSION = '24.22.3';
+
+/**
+ * The oldest Node major the server runs on, same as package.json engines. The launcher used to
+ * demand the exact baseline above, so every Node upgrade silently broke every registration that
+ * still pointed at the previous patch release, and AI sessions lost the tools without knowing why.
+ */
+export const MIN_NODE_MAJOR = 22;
+
+export function nodeVersionSupported(version) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)$/u.exec(String(version ?? '').trim());
+  return match !== null && Number(match[1]) >= MIN_NODE_MAJOR;
+}
 
 export const REQUIRED_ENV = Object.freeze({
   MINECRAFT_EDU_WS_HOST: '127.0.0.1',
@@ -92,7 +108,7 @@ function describeDifferences(entry, desired, currentPaths, registeredNodeUsable)
   if (transport?.type !== 'stdio') return [...differences, 'transport is not stdio'];
   if (!isNodeCommand(transport.command)) differences.push('command is not a Node executable');
   if (!isAbsolutePortablePath(transport.command)) differences.push('Node command is not an absolute path');
-  if (!registeredNodeUsable) differences.push(`registered Node does not exist, cannot run, or is not ${REQUIRED_NODE_VERSION}`);
+  if (!registeredNodeUsable) differences.push(`registered Node does not exist, cannot run, or is older than Node ${MIN_NODE_MAJOR}`);
 
   const args = Array.isArray(transport.args) ? transport.args : [];
   if (args.length !== 1) {

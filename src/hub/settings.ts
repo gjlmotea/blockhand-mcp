@@ -74,6 +74,45 @@ export function buildId(version: string): string {
   return `${version}+${String(Math.trunc(statSync(here).mtimeMs))}`;
 }
 
+/** The version part of a build id (`0.1.3+hash` -> `0.1.3`). */
+export function versionOfBuild(build: string): string {
+  return build.split('+')[0] ?? '';
+}
+
+/** Compares dotted numeric versions; anything unparsable counts as 0. */
+export function compareVersions(a: string, b: string): number {
+  const parts = (value: string): number[] => value.split('-')[0]!.split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const left = parts(a);
+  const right = parts(b);
+  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference !== 0) return Math.sign(difference);
+  }
+  return 0;
+}
+
+/**
+ * The build id of what is on disk now, read fresh (not the one this process loaded), or null
+ * while there is no complete build (a build in progress removes the stamp first). The shared hub
+ * compares it with its own to notice an update that landed while it was running.
+ */
+export function diskBuildId(read: (path: string) => string = (path) => readFileSync(path, 'utf8')): string | null {
+  const distDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+  try {
+    const stamp = JSON.parse(read(join(distDir, '.build-inputs.json'))) as { hash?: unknown };
+    const pkg = JSON.parse(read(join(distDir, '..', 'package.json'))) as { version?: unknown };
+    if (typeof stamp.hash !== 'string' || !/^[0-9a-f]{64}$/.test(stamp.hash) || typeof pkg.version !== 'string') return null;
+    return `${pkg.version}+${stamp.hash.slice(0, 16)}`;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the build on disk should replace a running hub: different, and not an older version. */
+export function shouldRetireFor(running: string, onDisk: string | null): boolean {
+  return onDisk !== null && onDisk !== running && compareVersions(versionOfBuild(onDisk), versionOfBuild(running)) >= 0;
+}
+
 export function newToken(): string {
   return randomBytes(24).toString('hex');
 }

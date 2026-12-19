@@ -11,10 +11,25 @@ import {
   isAbsolutePortablePath,
   isBlockHandEntryPath,
   normalizeComparablePath,
+  nodeVersionSupported,
   samePath,
 } from '../../scripts/lib/mcp-registration.mjs';
 
 const blockhandCli = fileURLToPath(new URL('../../scripts/blockhand.mjs', import.meta.url));
+
+describe('nodeVersionSupported', () => {
+  it('accepts any release of a supported major, so a Node upgrade does not break the registration', () => {
+    for (const version of ['24.22.2', '24.22.3', 'v24.15.0', '22.0.0', '26.1.0']) {
+      expect(nodeVersionSupported(version)).toBe(true);
+    }
+  });
+
+  it('refuses majors older than package.json engines and anything that is not a version', () => {
+    for (const version of ['21.9.0', 'v18.20.4', '', 'node', '24', undefined]) {
+      expect(nodeVersionSupported(version)).toBe(false);
+    }
+  });
+});
 
 const macPaths = {
   launcherPath: '/Users/墨茶/My Projects/minecraft-edu/scripts/launch-mcp.mjs',

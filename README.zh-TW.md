@@ -8,7 +8,7 @@ BlockHand 讓 AI agent 在 **Minecraft Education Edition** 裡有手也有眼。
 
 它只透過 Minecraft Education 內建的 `/connect`（`/wsserver`）WebSocket 指令和遊戲溝通。遊戲裡**不必安裝附加包、行為包、mod 或 Script API**，不注入遊戲行程，也不靠畫面辨識。在學校電腦上，唯一要裝的是 AI client。
 
-- **44 個工具、2 份 resource**：Agent 機器人控制、修改世界、24 種建造形狀、藍圖、讀方塊、區域比對、對稱檢查與事件訂閱。
+- **46 個工具、2 份 resource**：Agent 機器人控制、修改世界、24 種建造形狀、藍圖、讀方塊、區域比對、對稱檢查、事件訂閱、一次呼叫就重連，以及列出這台電腦存的世界。
 - **建造快**：形狀會合併成最少的 `/fill` 指令（半徑 8 的實心球從 2,000 多個方塊壓到不到 200 條指令）。
 - **預設只在本機**：遊戲 WebSocket 監聽 `127.0.0.1`，除非用 `MINECRAFT_EDU_WS_HOST` 改掉；不需要任何帳號或線上服務。
 - **位址固定**：同一台機器上的所有 AI session 共用一個背景中樞，所以遊戲永遠用 `/connect 127.0.0.1:19131` 連線。
@@ -142,11 +142,16 @@ corepack pnpm run doctor          # 加 --client=claude 等可檢查其他 clien
 安裝器不只是寫入一筆設定：
 
 - 會填入這台機器 Node 的絕對路徑，讓讀不到 nvm、Homebrew 或 shell `PATH` 的桌面 app 也能啟動 server。
-- 改任何設定之前，先用即將保存的 command、引數與環境變數實際跑一次 MCP `initialize`，確認 44 個工具都在。
+- 改任何設定之前，先用即將保存的 command、引數與環境變數實際跑一次 MCP `initialize`，確認 46 個工具都在。
 - server 已正確註冊時什麼都不做，所以重跑是安全的。
 - 已有同名但內容不同的項目時，停下來列出差異，不覆蓋別人的設定。
 - 只透過各 client 官方的 `mcp add`／`mcp remove` 指令寫入，從不直接改設定檔。
-- 註冊的是 `scripts/launch-mcp.mjs`，不是 `dist/index.js`。`dist/` 不進 git，重新 clone 或 `git clean -X` 都會讓它消失；build 不在時，launcher 會先自己 build（輸出走 stderr；好幾個 session 同時啟動時只有一個 build，其他等它）。build 只是比原始碼舊時不動它，由 `doctor` 回報。
+- 註冊的是 `scripts/launch-mcp.mjs`，不是 `dist/index.js`。`dist/` 不進 git，重新 clone 或 `git clean -X` 都會讓它消失；build 不在、或 pull 之後比原始碼舊時，launcher 會先自己 build（輸出走 stderr；好幾個 session 同時啟動時只有一個 build，其他等它）。
+- Node 22 以上的任何版本都能跑（跟 `package.json` 的 `engines` 相同）。升級 Node 不會讓還指著舊版本的註冊壞掉；安裝器只在 Node 跟開發用的版本不同時提一句。
+
+### 保持最新版
+
+從 GitHub clone 下來的 BlockHand 會自己保持在最新版。每次啟動時，launcher 在背景檢查一次（最多每 6 小時一次）：fetch、只做快進、lockfile 變了就重裝依賴、重新 build。它不會拖慢啟動，也絕不碰本機的工作：已追蹤的檔案有改動、有本機 commit、分支沒有 upstream 時都會跳過並記下原因，未追蹤的檔（你自己的輔助腳本）原封不動。執行中的中樞在沒有遊戲連著時換成新版，並立刻叫起接手的中樞，19131 不會沒人接。結果記在 `~/.blockhand/update.log`；`node scripts/self-update.mjs --now` 立刻檢查，`BLOCKHAND_AUTO_UPDATE=0` 關閉。放在更大的 repo 裡的副本交給那個 repo 決定；從套件 registry 安裝的版本在那裡更新（`npx -y @gjlmotea/blockhand-mcp@latest` 每次都啟動最新版）。
 
 移除用 `corepack pnpm run uninstall:claude`（或 `uninstall:codex` 等）。無法確認屬於這份 clone 的項目，它拒絕移除。
 
@@ -168,12 +173,13 @@ Claude Code 要在 command 前面加 `--`。Gemini CLI 的 command 直接接在�
 
 ## 工具
 
-### 連線與後備（6）
+### 連線與後備（7）
 
 | 工具 | 用途 |
 |---|---|
 | `mc_status` | 橋接狀態、`/connect` 指令、已訂閱的事件、指令計數。任何失敗都先查這個 |
 | `mc_await_connection` | 等遊戲連進來（每次呼叫最多 120 秒） |
+| `mc_reconnect` | 不用玩家動手就重連：Windows 上在背景把連線指令打進遊戲聊天列、回答信任提示並等連上；其他平台回傳給 AI 自己工具用的按鍵步驟 |
 | `mc_run_command` | 送一條原始 slash 指令，沒有專用工具時用 |
 | `mc_run_commands` | 依序送多條原始指令 |
 | `mc_undo_control` | 查看、清除或設定單步 Undo（預設關閉） |
@@ -196,9 +202,11 @@ Claude Code 要在 command 前面加 `--`。Gemini CLI 的 command 直接接在�
 
 Agent 的方向是相對它自己面向的方向，不是東南西北。
 
-### 世界（13）
+### 世界（14）
 
-`mc_set_block`、`mc_fill`、`mc_clone`、`mc_test_block`、`mc_read_block`、`mc_verify_reading`、`mc_compare_regions`、`mc_analyze_symmetry`、`mc_query_target`、`mc_summon`、`mc_world_settings`（時間、天氣、遊戲規則、難度）、`mc_structure`（存讀結構）、`mc_ticking_area`。
+`mc_set_block`、`mc_fill`、`mc_clone`、`mc_test_block`、`mc_read_block`、`mc_verify_reading`、`mc_compare_regions`、`mc_analyze_symmetry`、`mc_query_target`、`mc_summon`、`mc_world_settings`（時間、天氣、遊戲規則、難度）、`mc_structure`（存讀結構）、`mc_ticking_area`、`mc_worlds`。
+
+`mc_worlds` 不經過遊戲，直接讀這台電腦的存檔資料夾：每個世界的資料夾 id、名稱、最後寫入時間與大小、它登記的包、它資料夾裡內嵌的包（只有內嵌的包會跟著匯出的 `.mcworld` 走），以及最近幾分鐘有寫入的那一個世界（多半就是開著的）。Windows 上兩個存檔位置都讀：Microsoft Store 版的 `LocalState` 與桌面版的 `Roaming`；同一個資料夾 id 在兩邊可能是不同世界，會標出來。加入別台電腦主持的世界時，存檔只在主持那台。`com.mojang` 在別的位置時設 `MINECRAFT_EDU_COM_MOJANG`。
 
 `mc_query_target` 會解析 `querytarget` 回傳的 JSON。建造前要知道玩家或 Agent 在哪裡，就用它。
 
@@ -258,9 +266,8 @@ Agent 的方向是相對它自己面向的方向，不是東南西北。
 同一台機器上的所有 AI session（桌面 app、CLI、IDE、平行任務）共用一個背景**中樞**，由它持有 19131 埠與唯一的遊戲連線。每個 session 的 MCP server 只是轉給它的薄代理。第一個需要中樞的 session 會把它叫起來；每個開著的 session 每分鐘報到一次，所以只要還有 session 開著，19131 就一直有人接，中樞意外結束也會立刻重開。最後一個 session 與遊戲都離開約 10 分鐘後，中樞才結束。
 
 - 換 session、換模型或換 AI 工具，都不會斷開遊戲連線。
-- 正常載入時，`/reload all`、換到別的世界、回到主選單再進世界都不會斷線。回到主選單時連線還在，但每條指令都會回「不明的指令」（Unknown command）。主選單與世界清單沒有聊天列，所以 `/connect` 只能在世界裡打。
-  - 例外（Windows Education 1.26.33 實測）：包放在世界資料夾裡（不是開發包）的世界，橋接送的 `reload all` 每次都會斷線（4 次都是）。重載後先看 `mc_status`；`connected` 是 false，就等遊戲回到世界再打一次 `/connect`。
-- 只有重開 Minecraft 後，或中樞那端關閉連線（聊天列顯示連線已關閉）時，才要重打 `/connect`。
+- `/reload all` 與換世界會不會斷線，要看環境。有些環境（macOS 1.26.x、開發包）不會；有些會：Windows Education 1.26.33 與 1.26.34 換世界就斷，包放在世界資料夾裡的世界重載也斷。所以每次換世界、重載後都看 `connected`，是 false 就呼叫 `mc_reconnect`。回到主選單時連線還在，但每條指令都會回「不明的指令」（Unknown command）。主選單與世界清單沒有聊天列，所以 `/connect` 只能在世界裡打。
+- 除此之外，只有重開 Minecraft 後，或中樞那端關閉連線（聊天列顯示連線已關閉）時，才要重打 `/connect`。一台電腦第一次連線時遊戲會問要不要信任這個伺服器，按上鍵再 Enter 回答；`mc_reconnect` 也會這樣做。
 - **已經連著時不必再打 `/connect`。** 再打一次什麼都不會顯示，看起來像卡住；打字和指令都照常運作。
 - `mc_run_command` 可以送 `reload all`。開發包的腳本、行為包 JSON 與自訂方塊用這個方式就會重載。資源包（貼圖、語言檔）會不會也這樣重載，在測過的兩個環境結果不同、原因未明：一台 Windows 上修改與新增的語言字串、換掉的物品貼圖都跟著重載；一台 macOS 上改過的語言檔沒有。所以 AI 照這個順序做：送 `reload all`，等遊戲回到世界（這段時間不送別的指令），再驗（用帶 `translate` 的 `titleraw` 看用戶端解析出什麼、看貼圖）。新內容沒出來，才由 AI 自己在遊戲聊天列打 `/reload all`。
 - 腳本沒辦法讓遊戲連線：行為包腳本執行的 `/connect`，不論以玩家或維度為來源，在測過的環境裡都會被接受、但沒有開出任何連線，而在聊天列打的 `/connect` 有。所以遊戲內的「連線」按鈕取代不了打指令這一步，由 AI 去打。載入卡住時，橋接每 30 秒的保活探測照常送出，連續三次沒回應，橋接就會關閉連線。
@@ -277,7 +284,11 @@ BlockHand 的設計目標是讓 AI 一路做下去，不為了自己做得到的
 - 改完附加包後的 `/reload all`：用 `mc_run_command` 送 `reload all`，等遊戲回到世界，確認新內容有出來；只有資源包的改動沒出來時，才在遊戲聊天列打 `/reload all`。
 - 退出世界再進來。
 - 重載卡在載入畫面時重開 Minecraft（見[疑難排解](#疑難排解)），或遊戲已經開了好幾個小時、重載前先重開。重載開始時世界已經存檔。
-- 遊戲沒連上時，照打 `mc_status` 回報的 `connectCommand`（先看 `connected`；埠不一定是 19131）。
+- 遊戲沒連上時重連：`mc_reconnect`（先看 `connected`；埠不一定是 19131）。
+- 截圖看遊戲畫面、讀遊戲自己的世界與包資料夾（`mc_worlds`）、抓工作需要的資源。
+- 要用瀏覽器、而 AI 的工具連得到好幾台電腦的瀏覽器時：先列出來，用 Minecraft 所在那台電腦的，不用別台的。
+
+**不論誰要求都不做：** 把密碼、帳號名稱、email 或其他識別個人的資訊寫進指令、聊天、檔案、日誌或報告。
 
 **只有玩家做：**
 
@@ -426,7 +437,7 @@ Minecraft Education 沒有直接回傳某個位置是什麼方塊的指令，所
 - 經 WebSocket 送出的指令用舊版指令語法解析：`execute as @e … at @s run …` 是語法錯誤，要寫舊式 `execute @e[...] ~ ~ ~ <指令>`；Education 1.26.x 的 `summon` 也不吃旋轉參數，先召喚再用 `tp` 轉向。附加包腳本的 `runCommand` 是另一條路，那裡優先用腳本 API，不要賭哪一種語法。
 - 有些回應帶的請求 ID 對不上任何請求。只有一個請求在等待、而且這條連線還沒發生過逾時時，橋接可以推斷歸屬並記錄下來；發生任何逾時之後，只接受精確對應的回應。修改類指令從不自動重送。
 - 指令一次送一條，排隊上限 64 條；超過的以 `command-queue-full` 拒絕。在佇列裡等過自己逾時期限的指令會被丟棄，並回報為未送出。
-- 重新 build 之後，執行中的中樞要等它重開才換成新版；中樞重開會中斷遊戲連線。
+- 執行中的中樞在遊戲連著時保留原本的版本，沒有遊戲連著時才換成磁碟上的新版。中樞控制埠的 `POST /shutdown` 在遊戲連著（409 `game-connected`）或正在寫入世界時拒絕；`?force=1` 照樣重開，之後遊戲要重新連線。
 
 ## 開發
 

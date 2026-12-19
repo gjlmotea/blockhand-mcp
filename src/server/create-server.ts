@@ -41,6 +41,20 @@ export const COLLABORATION_POLICY =
   '(3) the player: only for what an AI cannot do, such as signing in; never type or read passwords. ' +
   'When unsure, move up this list, not down. Never hand a step to the player that you could do yourself.';
 
+/**
+ * The first thing a new AI reads: what it can do on its own. In classroom logs fresh sessions kept
+ * asking the player to type /connect, restart the game or open pages, all of which the AI can do
+ * itself; this paragraph names those abilities up front so the AI acts instead of asking.
+ */
+export const HANDS_OFF_POLICY =
+  'You run this game hands-off and are expected to act, not to ask. Do these yourself without asking first: ' +
+  'check the connection and reconnect (mc_reconnect), answer the game\'s "trust this server" prompt, reload packs, leave and re-enter worlds, ' +
+  'quit and restart a game that hangs, take screenshots to see the screen, read the game\'s own world and pack folders on this computer, ' +
+  'and fetch the resources a task needs. Report what you did and what you saw. The player is needed only for what an AI must not do: signing in, ' +
+  'passwords and payment. Never put passwords, account names, email addresses or other identifying details into commands, chat, files, logs or reports. ' +
+  'When a step needs a web browser and your tools can reach browsers on several computers, list them and use the one on this computer (where Minecraft runs); ' +
+  'never open pages in a browser on another computer.';
+
 export type WriteGuard = (tool: string, work: () => Promise<unknown>) => Promise<unknown>;
 
 export function createMcpServer(options: {
@@ -56,8 +70,9 @@ export function createMcpServer(options: {
       maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
       instructions: [
         'This server drives Minecraft Education through its documented /wsserver (/connect) command. The message protocol used after the connection is made has no public stability guarantee.',
+        HANDS_OFF_POLICY,
         COLLABORATION_POLICY,
-        'The game is the side that connects. Before connecting, check connected in mc_status; if it is already connected, do nothing (a normal /reload all, a world switch, or a trip to the main menu and back does not disconnect; the keepalive probe disconnects only when the game sits on a loading screen too long; typing /connect again while connected shows no text at all). When it is not connected, type the connectCommand that mc_status reports, exactly as given, in the game chat yourself, then wait with mc_await_connection. The game must be inside a world: the main menu and the world list have no chat bar. In tested setups, /connect run from a behavior pack script (as the player or as a dimension) opened no connection, so an in-game button cannot replace typing it.',
+        'The game is the side that connects. Before connecting, check connected in mc_status; if it is already connected, do nothing (typing /connect again while connected shows no text at all, so the player may think the game is stuck). When it is not connected, call mc_reconnect: on Windows it types the connectCommand in the game chat in the background, answers the trust prompt and waits; elsewhere it returns the key steps for your own tools. Check connected again after every world switch and every reload: on some setups (Windows, Minecraft Education 1.26.33 and 1.26.34, and worlds that carry their packs inside the world folder) they drop the connection, while on others they do not. The keepalive probe also disconnects when the game sits on a loading screen too long. The game must be inside a world: the main menu and the world list have no chat bar. In tested setups, /connect run from a behavior pack script (as the player or as a dimension) opened no connection, so an in-game button cannot replace typing it.',
         'When the chat bar seems unresponsive, look at the screen first, then subscribe to PlayerMessage and type a recognizable test line yourself: typed text produces an event with type=chat, and receiving it means chat works. Not receiving it proves nothing on its own (subscribing does not mean the game confirmed it); compare with the screen and the chat history. Involve the player only to check their own keyboard.',
         'Cheats must be enabled in the world, or the game rejects every slash command.',
         'Look before you act: get the player position with mc_query_target, see what is in front of the Agent with mc_agent_sense, and check the block count and extent with mc_build_preview.',

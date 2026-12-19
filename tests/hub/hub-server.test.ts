@@ -8,7 +8,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { RuntimeConfig } from '../../src/composition.js';
-import { startHub, type HubHandle } from '../../src/hub/hub-server.js';
+import { RETIRE_REASON, startHub, type HubHandle } from '../../src/hub/hub-server.js';
 import type { HubHealth, HubSettings } from '../../src/hub/settings.js';
 import { createFakeConnection, type FakeConnection } from '../integration/fake-connection.js';
 
@@ -44,8 +44,18 @@ function settings(overrides: Partial<HubSettings> = {}): HubSettings {
   return { enabled: true, controlPort: 0, stateDir: dir, idleMs: 60_000, attachTimeoutMs: 1_000, ...overrides };
 }
 
-async function start(fake: FakeConnection, overrides?: Partial<HubSettings>): Promise<HubHandle> {
-  const hub = await startHub({ version: '0.1.0-test', config: CONFIG, settings: settings(overrides), connection: fake });
+async function start(
+  fake: FakeConnection,
+  overrides?: Partial<HubSettings>,
+  diskBuild?: () => string | null,
+): Promise<HubHandle> {
+  const hub = await startHub({
+    version: '0.1.0-test',
+    config: CONFIG,
+    settings: settings(overrides),
+    connection: fake,
+    ...(diskBuild === undefined ? {} : { diskBuild }),
+  });
   if (hub === null) throw new Error('hub did not start');
   hubs.push(hub);
   return hub;
@@ -89,7 +99,7 @@ describe('shared hub', { timeout: 20_000 }, () => {
     const second = await attach(hub);
 
     const [a, b] = await Promise.all([first.listTools(), second.listTools()]);
-    expect(a.tools).toHaveLength(44);
+    expect(a.tools).toHaveLength(46);
     expect(b.tools.map((tool) => tool.name)).toEqual(a.tools.map((tool) => tool.name));
 
     const status = await second.callTool({ name: 'mc_status', arguments: {} });
@@ -155,6 +165,36 @@ describe('shared hub', { timeout: 20_000 }, () => {
     expect((await control(hub, '/shutdown', 'POST')).status).toBe(200);
     await hub.closed;
     expect(existsSync(join(dir, 'hub.json'))).toBe(false);
+  });
+
+  it('the owner can force a restart while the game is connected', async () => {
+    const hub = await start(createFakeConnection());
+    const refused = await control(hub, '/shutdown', 'POST');
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ reason: 'game-connected', hint: expect.stringContaining('force=1') });
+    expect((await control(hub, '/shutdown?force=1', 'POST')).status).toBe(200);
+    await hub.closed;
+  });
+
+  it('retires for a newer build on disk once no game is connected, and says why', async () => {
+    const fake = createFakeConnection();
+    let onDisk: string | null = null;
+    const hub = await start(fake, { idleMs: 1_000 }, () => onDisk);
+    onDisk = '0.1.1+aaaaaaaaaaaaaaaa';
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(hub.closeReason()).toBeNull(); // the game is connected: keep the old code
+    fake.setConnected(false);
+    await hub.closed;
+    expect(hub.closeReason()).toBe(RETIRE_REASON);
+  });
+
+  it('does not retire for an older build on disk or a build in progress', async () => {
+    let onDisk: string | null = '0.0.9+bbbbbbbbbbbbbbbb';
+    const hub = await start(createFakeConnection({ connected: false }), { idleMs: 60_000 }, () => onDisk);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    onDisk = null;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(hub.closeReason()).toBeNull();
   });
 
   it('exits on its own once idle with no game connected', async () => {

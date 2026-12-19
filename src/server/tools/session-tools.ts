@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import type { BlockHandService } from '../../application/blockhand-service.js';
+import { reconnect, sendKeysWithBundledTool, type SendKeys } from '../../application/reconnect.js';
 import { DEFAULT_UNDO_BLOCKS, MAX_UNDO_BLOCKS } from '../../domain/build/undo-plan.js';
 import {
   batchOutcomeSchema,
@@ -15,7 +16,15 @@ import { batchToPayload, guard, ok, outcomeToPayload, summarizeBatch, summarizeO
 const ALREADY_CONNECTED_HINT =
   ' Do not ask the player to type /connect again: typing it while connected shows no text at all, so the player may think the game is stuck. A normal /reload all or world switch does not disconnect.';
 
-export function registerSessionTools(server: McpServer, service: BlockHandService): void {
+/** Said whenever the game is not connected: the AI reconnects it; the player is the last resort. */
+export const NOT_CONNECTED_ACTION =
+  'Reconnect it yourself now: call mc_reconnect (on Windows it types the command in the game chat in the background). Do not ask the player to type it unless your own tools cannot.';
+
+export function registerSessionTools(
+  server: McpServer,
+  service: BlockHandService,
+  options: { readonly sendKeys?: SendKeys; readonly platform?: NodeJS.Platform } = {},
+): void {
   server.registerTool('mc_undo_control', {
     title:'View or configure one-step undo',
     description:`Note: automatic Undo is off by default. On Education 1.26.x, once it is on, the native check before the first build makes the game command channel stop responding for good (the player's typing gets no response either) until Minecraft is restarted; configure enabled=true only when the user explicitly asks for it. action=status only reads the automatic Undo state and timings; configure turns it on or off and sets the block budget (default ${DEFAULT_UNDO_BLOCKS}, max ${MAX_UNDO_BLOCKS}); same-material ranges are saved as whole regions and compared with native region checks. clear releases this server's backups. Backups live only in game memory, with no disk backup and no Redo. Turning automatic backup off clears the old history.`,
@@ -62,7 +71,7 @@ export function registerSessionTools(server: McpServer, service: BlockHandServic
               (saved.length === 0
                 ? ''
                 : ` Structures saved this session: ${saved.map((entry) => `${entry.name} (${entry.saveMode})`).join(', ')}.`)
-            : `Not connected. Type this in the Minecraft Education chat: ${status.connectCommand} (the world must have cheats on).`,
+            : `Not connected; the game must type ${status.connectCommand} in its chat (the world must have cheats on). ${NOT_CONNECTED_ACTION}`,
         );
       }),
   );
@@ -72,7 +81,7 @@ export function registerSessionTools(server: McpServer, service: BlockHandServic
     {
       title: 'Wait for Minecraft to connect',
       description:
-        'Block until the game connects to the bridge, for at most timeoutSeconds seconds. A timeout is not an error; it just reports connected=false. Call it after asking the user to type /connect.',
+        'Block until the game connects to the bridge, for at most timeoutSeconds seconds. A timeout is not an error; it just reports connected=false. Call it after typing /connect in the game chat with your own key tool (mc_reconnect already waits by itself).',
       inputSchema: z
         .object({ timeoutSeconds: z.number().int().min(1).max(120).default(30) })
         .strict(),
@@ -88,7 +97,38 @@ export function registerSessionTools(server: McpServer, service: BlockHandServic
             ? status.commandState === 'timed-out'
               ? 'The network link is up, but a recent command got no reply; check the game screen and response state first.'
               : `Minecraft is connected to the bridge.${ALREADY_CONNECTED_HINT}`
-            : `Still not connected after ${String(timeoutSeconds)} seconds. Check that ${status.connectCommand} was typed in the game and that the world has cheats on.`,
+            : `Still not connected after ${String(timeoutSeconds)} seconds. Check on screen that ${status.connectCommand} was typed in a world with cheats on and that no trust prompt is waiting. ${NOT_CONNECTED_ACTION}`,
+        );
+      }),
+  );
+
+  server.registerTool(
+    'mc_reconnect',
+    {
+      title: 'Reconnect the game to the bridge',
+      description:
+        'Reconnect Minecraft to this bridge without the player. If already connected it does nothing. On Windows it finds the game window, types the connect command in the chat bar with the bundled background key tool (focus stays where it is), answers a "trust this server" prompt if one appears, and waits for the connection. ' +
+        'On other platforms it returns the exact key steps for your own desktop tools. The game must be in a world; make sure nobody is typing in the chat at that moment. Use it after a world switch or reload drops the connection, and whenever mc_status reports connected=false.',
+      inputSchema: z.object({}).strict(),
+      outputSchema: z
+        .object({ connected: z.boolean(), attempted: z.boolean(), steps: z.array(z.string()), next: z.string().nullable() })
+        .strict(),
+      annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    async () =>
+      guard(async () => {
+        const result = await reconnect({
+          connected: () => service.status().connected,
+          connectCommand: () => service.status().connectCommand,
+          awaitConnection: async (timeoutMs) => (await service.awaitConnection(timeoutMs)).connected,
+          sendKeys: options.sendKeys ?? sendKeysWithBundledTool,
+          platform: options.platform ?? process.platform,
+        });
+        return ok(
+          { ...result, steps: [...result.steps] },
+          result.connected
+            ? `Connected.${result.attempted ? ` Steps: ${result.steps.join('; ')}.` : ''}${ALREADY_CONNECTED_HINT}`
+            : `Not connected yet. Steps: ${result.steps.join('; ')}. Next: ${result.next ?? ''}`,
         );
       }),
   );

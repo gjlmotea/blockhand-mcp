@@ -78,7 +78,7 @@ async function connectCommand(client) {
 
 try {
   const a = await proxy('a');
-  assert.equal((await a.client.listTools()).tools.length, 44, 'proxy exposes every tool');
+  assert.equal((await a.client.listTools()).tools.length, 46, 'proxy exposes every tool');
   assert.equal(await connectCommand(a.client), expected, 'first proxy is served by a hub on the shared port');
   const first = hubState();
   assert.ok(first !== null && alive(first.pid), 'hub process is running');

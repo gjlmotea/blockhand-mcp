@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { BlockHandService } from '../../application/blockhand-service.js';
 import { analyzeSymmetry } from '../../application/symmetry-service.js';
 import { probeReadingPath } from '../../application/reading-probe.js';
+import { listWorlds } from '../../application/world-inventory.js';
 import { parseQueryTargetDetails } from '../../application/blockhand-service.js';
 import { SENTINEL_BLOCK, readBlockFromOutcome } from '../../domain/block-report.js';
 import { worldCommands } from '../../domain/commands.js';
@@ -19,6 +20,44 @@ import {
 import { fail, guard, notInWorldHint, ok, outcomeToPayload, summarizeOutcome, toCoordinate } from '../tool-kit.js';
 
 export function registerWorldTools(server: McpServer, service: BlockHandService): void {
+  server.registerTool(
+    'mc_worlds',
+    {
+      title: 'List the worlds saved on this computer',
+      description:
+        'Read the Minecraft Education save folders on this computer (on Windows both the Microsoft Store edition LocalState and the desktop edition Roaming folder) and list each world: folder id, name, last write, size, ' +
+        'the behavior and resource packs it registers, the packs embedded in its folder, and which world was written in the last few minutes (likelyOpen). Works without a game connection. ' +
+        'Use it before teleporting by remembered coordinates, before exporting or moving a world, and to check whether a world carries the packs it needs.',
+      inputSchema: z
+        .object({
+          nameContains: z.string().min(1).max(100).optional().describe('Only worlds whose name or folder id contains this text'),
+          limit: z.number().int().min(1).max(200).default(50),
+        })
+        .strict(),
+      outputSchema: z
+        .object({
+          locations: z.array(z.unknown()),
+          worlds: z.array(z.unknown()),
+          likelyOpen: z.string().nullable(),
+          note: z.string(),
+        })
+        .strict(),
+      annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ nameContains, limit }) =>
+      guard(async () => {
+        const inventory = listWorlds({ limit, ...(nameContains === undefined ? {} : { nameContains }) });
+        const found = inventory.locations.filter((location) => location.exists);
+        return ok(
+          { ...inventory, locations: [...inventory.locations], worlds: [...inventory.worlds] },
+          found.length === 0
+            ? 'No Minecraft Education save folder was found on this computer (set MINECRAFT_EDU_COM_MOJANG to its com.mojang folder if it lives elsewhere).'
+            : `${String(inventory.worlds.length)} world(s) in ${found.map((location) => location.label).join(' and ')}. ` +
+                (inventory.likelyOpen === null ? 'No single world was written in the last 3 minutes.' : `Most likely open: ${inventory.likelyOpen}.`),
+        );
+      }),
+  );
+
   server.registerTool(
     'mc_set_block',
     {

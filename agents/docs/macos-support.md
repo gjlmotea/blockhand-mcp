@@ -4,7 +4,7 @@
 
 BlockHand 的核心與安裝流程已做成 Windows／macOS 共用實作；目前狀態是：
 
-> 程式層與安裝流程支援 macOS；尚待 macOS 14+ Minecraft Education 真機 live 驗證。
+> 程式層與安裝流程支援 macOS，並已在 macOS 上的 Minecraft Education 1.26.x 長期實機使用（連線、建造、重載、換世界）。
 
 Windows 上已完成完整單元／整合、stdio lifecycle 與 Minecraft live 驗證。這些證據不能外推成 Mac 遊戲端已通過，尤其不能代替 Finder 啟動環境、POSIX signal、Darwin 套件與 macOS 版 Minecraft WebSocket client 的實測。
 
@@ -29,29 +29,29 @@ corepack pnpm run setup:codex
 corepack pnpm run doctor
 ```
 
-安裝器以 `realpath(process.execPath)` 登記該機的 Node 24.22.3，並把絕對路徑指向 `scripts/launch-mcp.mjs`。launcher 再從自己的位置載入 `dist/index.js`，不依賴工作目錄或 GUI 程式的 shell PATH。`dist/index.js` 或 build 戳記不在時，launcher 先用同一個 Node 跑 build（`scripts/lib/ensure-build.mjs`，輸出走 stderr，多個 session 同時啟動時以鎖排隊）；沒裝依賴就停下並提示 `pnpm install`，不自動安裝。專案搬移、Node 位置改變或升級 Node 後，必須重新登記。
+安裝器以 `realpath(process.execPath)` 登記該機的 Node（22 以上任何版本；開發基線是 24.22.3），並把絕對路徑指向 `scripts/launch-mcp.mjs`。launcher 再從自己的位置載入 `dist/index.js`，不依賴工作目錄或 GUI 程式的 shell PATH。`dist/index.js` 或 build 戳記不在時，launcher 先用同一個 Node 跑 build（`scripts/lib/ensure-build.mjs`，輸出走 stderr，多個 session 同時啟動時以鎖排隊）；沒裝依賴就停下並提示 `pnpm install`，不自動安裝。launcher 接受 Node 22 以上的任何版本，所以升級 Node 不會讓註冊失效；專案搬移或登記的 Node 被刪掉時才要重新登記。build 比原始碼舊（例如 pull 之後）時 launcher 也會重新 build，並在背景檢查更新（`scripts/lib/self-update.mjs`）。
 
 安裝狀態機刻意保守：
 
 - entry 不存在：以官方 `codex mcp add` 新增。
-- 同一工作樹的 launcher 或舊 direct-dist entry 已可用：驗證絕對 Node 路徑、精確版本與實際 initialize 後 no-op，不犧牲既有 timeout／tool policy。
+- 同一工作樹的 launcher 或舊 direct-dist entry 已可用：驗證絕對 Node 路徑、Node 22 以上與實際 initialize 後 no-op，不犧牲既有 timeout／tool policy。
 - 同名但不相容、來自另一個 clone、已停用或不像 BlockHand：停止，不自動 remove/add。
 - `uninstall` 只有在使用者明確執行，且 entry 能確認屬於目前工作樹時才移除。
 
 登記完成後要完全退出並重啟 Codex，讓桌面版與其他 Host 重新載入 MCP 設定。
 
-## 不包含 UI 自動化
+## macOS 上 BlockHand 不送鍵
 
-PowerShell 自動輸入已移除，macOS 也不加入 AppleScript、Accessibility 或 Automation 權限。`pnpm connect` 只顯示安全指引；`run-plan` 即使讀到舊的 `"autoConnect": true` 也只會說明已停用，絕不操作前景視窗或鍵盤。
+BlockHand 在 macOS 不加入 AppleScript、Accessibility 或 Automation 權限，也不操作前景視窗或鍵盤；`pnpm connect` 只顯示安全指引，`run-plan` 讀到舊的 `"autoConnect": true` 也只說明已停用。Windows 上 `mc_reconnect` 用隨套件發佈的背景送鍵工具（Win32 `PostMessage`，不改焦點）自己打 `/connect`；macOS 上它回傳按鍵步驟，由 AI 客戶端自己的背景送鍵工具（例如 Claude 桌面版 `app_batch` 帶 `target: "focused"`）完成，不請玩家動手。
 
-真正的連線流程是：
+連線流程：
 
-1. 在目前 Codex task 呼叫 `mc_status`。
-2. 進入已開 Cheats、操作者有 Admin／OP 權限的 Minecraft Education 世界。
-3. 手動輸入該 task 回傳的 `/connect 127.0.0.1:<actual-port>`。
+1. 呼叫 `mc_status`。
+2. 確認遊戲在已開 Cheats、操作者有 Admin／OP 權限的世界裡。
+3. 呼叫 `mc_reconnect`；在 macOS 照它回傳的步驟，用 AI 客戶端的背景送鍵工具在聊天列打 `/connect 127.0.0.1:<actual-port>`，有信任提示就按上鍵再 Enter。
 4. 再呼叫 `mc_status`，確認 `connected=true`；若遊戲要求加密，確認 `encrypted=true`。
 
-`doctor` 的一般 lifecycle smoke 與「Codex 實際 entry smoke」都強制用 port 0 取得隔離埠；不會搶正在使用的 19131。它同時驗證登記的 Node 是存在的絕對路徑且版本為 24.22.3。Apple Silicon 若透過 Rosetta 執行，會用 `sysctl.proc_translated` 額外標示。
+`doctor` 的一般 lifecycle smoke 與「Codex 實際 entry smoke」都強制用 port 0 取得隔離埠；不會搶正在使用的 19131。它同時驗證登記的 Node 是存在的絕對路徑且版本在 22 以上。Apple Silicon 若透過 Rosetta 執行，會用 `sysctl.proc_translated` 額外標示。
 
 ## 官方依據與協定邊界
 
@@ -92,7 +92,7 @@ PowerShell 自動輸入已移除，macOS 也不加入 AppleScript、Accessibilit
 
 ## 常見失敗
 
-- `doctor` 說 Node 版本不符：切回 24.22.3，再重跑 build 與 setup。
+- `doctor` 說 Node 版本不符：換成 Node 22 以上，再重跑 build 與 setup。
 - `doctor` 說同名 entry 不相容：先確認是否是另一份 clone；工具不會替你刪。
 - Codex 看不到 MCP：完全退出並重啟；只開新 task 不一定會重載桌面程序的 MCP 設定。
 - 遊戲拒絕 `/connect`：確認已進世界、Cheats 開啟、操作者具 Admin／OP，並使用 `mc_status` 的實際埠。

@@ -29,6 +29,7 @@ import type {
   GameEventRecord,
 } from '../domain/contracts.js';
 import { MinecraftBridgeError } from '../domain/contracts.js';
+import { isFilteredFillNoop } from '../domain/outcome.js';
 import { connectionNoticeCommand, noticeLanguageFromDaytime } from '../domain/connection-notice.js';
 import type { CommandOptions, MinecraftConnection, SequenceOptions } from '../ports/minecraft-connection.js';
 import { log } from '../logger.js';
@@ -197,7 +198,7 @@ export function createWsMinecraftConnection(options: WsConnectionOptions): Minec
       const connectCommand = currentStatus().connectCommand;
       throw new MinecraftBridgeError(
         'not-connected',
-        `Minecraft is not connected. Type this in the game chat: ${connectCommand} (the world must have cheats on).`,
+        `Minecraft is not connected; the game must type ${connectCommand} in its chat (the world must have cheats on). Reconnect it yourself with mc_reconnect instead of asking the player.`,
       );
     }
     return socket;
@@ -291,14 +292,18 @@ export function createWsMinecraftConnection(options: WsConnectionOptions): Minec
     }
 
     // Bedrock 慣例：statusCode 0 或未回報視為成功，負值為失敗。
-    const ok = purpose !== 'error' && (statusCode === null || statusCode >= 0);
+    // 例外：帶 replace／keep 過濾的 fill 填了 0 格，只代表沒有東西符合過濾條件，不是失敗。
+    const data = Object.keys(rest).length > 0 ? rest : null;
+    const ok =
+      (purpose !== 'error' && (statusCode === null || statusCode >= 0)) ||
+      isFilteredFillNoop(request.commandLine, statusCode, data);
 
     request.settle({
       ok,
       commandLine: request.commandLine,
       statusCode,
       statusMessage,
-      data: Object.keys(rest).length > 0 ? rest : null,
+      data,
       elapsedMs: Date.now() - request.startedAt,
     });
   }
@@ -376,7 +381,10 @@ export function createWsMinecraftConnection(options: WsConnectionOptions): Minec
         }
       }
 
-      log('error', 'unmatched response', {
+      // A reply with no command waiting at all is harmless: it arrives on every connect, right
+      // before encryption starts (the game answering the handshake itself). Logging it as an error
+      // on every connect buried the real errors in every machine's hub.log.
+      log(pending.size === 0 ? 'info' : 'error', pending.size === 0 ? 'stray response with no command waiting; ignored' : 'unmatched response', {
         purpose,
         pendingCount: pending.size,
         // 逾時過一次之後這裡一定是 false；診斷時要能分辨「遊戲沒回」與

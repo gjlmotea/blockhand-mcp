@@ -136,7 +136,10 @@ export function createBlockHandService(
   connection: MinecraftConnection,
   options: BlockHandServiceOptions,
 ) {
-  const savedStructures = new Map<string, 'memory' | 'disk'>();
+  // connection: which game connection saved it. A memory-mode structure lives in the game's
+  // memory, so it is gone once that connection ends (game closed, world left); listing it after
+  // that told the AI it could restore something that no longer existed.
+  const savedStructures = new Map<string, { readonly mode: 'memory' | 'disk'; readonly connection: number }>();
 
   return {
     version: options.version,
@@ -148,7 +151,7 @@ export function createBlockHandService(
      * 只涵蓋本行程，重啟就沒了——disk 模式的檔案仍在，但名字要靠使用者記。
      */
     rememberStructure(name: string, mode: 'memory' | 'disk'): void {
-      savedStructures.set(name, mode);
+      savedStructures.set(name, { mode, connection: connection.status().connectionCount });
     },
 
     status(): ConnectionStatus {
@@ -156,7 +159,11 @@ export function createBlockHandService(
     },
 
     savedStructures(): readonly { readonly name: string; readonly saveMode: string }[] {
-      return [...savedStructures].map(([name, saveMode]) => ({ name, saveMode }));
+      const current = connection.status();
+      for (const [name, entry] of savedStructures) {
+        if (entry.mode === 'memory' && (!current.connected || entry.connection !== current.connectionCount)) savedStructures.delete(name);
+      }
+      return [...savedStructures].map(([name, entry]) => ({ name, saveMode: entry.mode }));
     },
 
     async awaitConnection(timeoutMs: number): Promise<ConnectionStatus> {

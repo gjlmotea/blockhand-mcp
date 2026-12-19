@@ -14,7 +14,9 @@ import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotoc
 
 import {
   MCP_NAME,
+  MIN_NODE_MAJOR,
   REQUIRED_NODE_VERSION,
+  nodeVersionSupported,
   classifyRegistration,
   createDesiredRegistration,
   isAbsolutePortablePath,
@@ -23,7 +25,7 @@ import { buildInputs, STAMP } from './lib/build-inputs.mjs';
 import { CLIENT_IDS, resolveClient } from './lib/mcp-clients.mjs';
 
 const EXPECTED_PNPM_VERSION = '11.17.0';
-const EXPECTED_TOOL_COUNT = 44;
+const EXPECTED_TOOL_COUNT = 46;
 const EXPECTED_RESOURCE_COUNT = 2;
 const PROJECT_ROOT = canonicalPath(fileURLToPath(new URL('..', import.meta.url)));
 const LAUNCHER_PATH = canonicalPath(fileURLToPath(new URL('./launch-mcp.mjs', import.meta.url)));
@@ -131,10 +133,10 @@ function registeredNodeStatus(entry) {
     return { usable: false, detail: summarizeCommandFailure('registered Node --version', result) };
   }
   const version = result.stdout.trim();
-  if (version !== `v${REQUIRED_NODE_VERSION}`) {
+  if (!nodeVersionSupported(version)) {
     return {
       usable: false,
-      detail: `registered Node is ${version || 'an unknown version'}; v${REQUIRED_NODE_VERSION} is required`,
+      detail: `registered Node is ${version || 'an unknown version'}; Node ${MIN_NODE_MAJOR} or newer is required`,
     };
   }
   return { usable: true, detail: `${command} (${version})` };
@@ -151,9 +153,9 @@ function classifyCurrentRegistration(entry, desired) {
 }
 
 function requireInstallPrerequisites() {
-  if (process.versions.node !== REQUIRED_NODE_VERSION) {
+  if (!nodeVersionSupported(process.versions.node)) {
     throw new Error(
-      `Node ${REQUIRED_NODE_VERSION} is required; this is ${process.versions.node}. Switch to the version in the project's .nvmrc first.`,
+      `Node ${MIN_NODE_MAJOR} or newer is required; this is ${process.versions.node}. Switch to a newer Node first.`,
     );
   }
   if (!existsSync(LAUNCHER_PATH)) throw new Error(`Launcher not found: ${LAUNCHER_PATH}`);
@@ -500,8 +502,8 @@ async function inspectConfiguredSmoke(checks, registrationState, client) {
 }
 
 function inspectSmoke(checks) {
-  if (process.versions.node !== REQUIRED_NODE_VERSION || !existsSync(DIST_PATH)) {
-    addCheck(checks, 'mcp-smoke', 'fail', 'Wrong Node version or missing dist; MCP smoke skipped');
+  if (!nodeVersionSupported(process.versions.node) || !existsSync(DIST_PATH)) {
+    addCheck(checks, 'mcp-smoke', 'fail', 'Unsupported Node version or missing dist; MCP smoke skipped');
     return;
   }
   const result = run(process.execPath, [SMOKE_PATH], {
@@ -641,8 +643,8 @@ async function doctor({ json, client }) {
   addCheck(
     checks,
     'node-version',
-    process.versions.node === REQUIRED_NODE_VERSION ? 'pass' : 'fail',
-    `Node ${process.versions.node} (requires ${REQUIRED_NODE_VERSION})`,
+    nodeVersionSupported(process.versions.node) ? 'pass' : 'fail',
+    `Node ${process.versions.node} (runs on ${MIN_NODE_MAJOR}+; developed on ${REQUIRED_NODE_VERSION})`,
     canonicalPath(process.execPath),
   );
   addCheck(

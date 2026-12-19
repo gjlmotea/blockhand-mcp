@@ -10,6 +10,7 @@ import { log } from '../logger.js';
 import { createStdioTransport } from '../transports/stdio.js';
 import {
   buildId,
+  compareVersions,
   fetchHealth,
   hubLogFile,
   readHubState,
@@ -17,6 +18,7 @@ import {
   sendKeepalive,
   type HubSettings,
   type HubState,
+  versionOfBuild,
 } from './settings.js';
 
 const MAX_LOG_BYTES = 1024 * 1024;
@@ -40,7 +42,7 @@ async function waitUntil(check: () => Promise<boolean>, timeoutMs: number): Prom
   }
 }
 
-function spawnHub(settings: HubSettings): void {
+export function spawnHub(settings: HubSettings): void {
   mkdirSync(settings.stateDir, { recursive: true, mode: 0o700 });
   const logPath = hubLogFile(settings.stateDir);
   try {
@@ -70,6 +72,13 @@ export async function ensureHub(settings: HubSettings, version: string, wsPort: 
     const health = await fetchHealth(current);
     if (health !== null) {
       if (health.build === buildId(version)) return current;
+      // A newer hub is already running (this session started from an older copy, or before an
+      // update): use it instead of replacing it with older code. Two copies replacing each other
+      // in turn is how one machine logged ten hub restarts in a day.
+      if (compareVersions(versionOfBuild(health.build), version) > 0) {
+        log('info', 'shared hub runs a newer build; using it', { hubBuild: health.build });
+        return current;
+      }
       if (health.connected) {
         log('info', 'shared hub runs an older build; keeping it while the game is connected', { hubBuild: health.build });
         return current;
