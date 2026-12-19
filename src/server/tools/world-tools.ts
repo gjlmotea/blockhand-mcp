@@ -52,7 +52,8 @@ export function registerWorldTools(server: McpServer, service: BlockHandService)
           { ...inventory, locations: [...inventory.locations], worlds: [...inventory.worlds] },
           found.length === 0
             ? 'No Minecraft Education save folder was found on this computer (set MINECRAFT_EDU_COM_MOJANG to its com.mojang folder if it lives elsewhere).'
-            : `${String(inventory.worlds.length)} world(s) in ${found.map((location) => location.label).join(' and ')}. ` +
+            : `${found.map((location) => `${String(location.worlds)} world(s) in ${location.label}`).join(', ')}` +
+                `${inventory.worlds.length < found.reduce((sum, location) => sum + location.worlds, 0) ? ` (listing the newest ${String(inventory.worlds.length)}; raise limit or use nameContains for more)` : ''}. ` +
                 (inventory.likelyOpen === null ? 'No single world was written in the last 3 minutes.' : `Most likely open: ${inventory.likelyOpen}.`),
         );
       }),

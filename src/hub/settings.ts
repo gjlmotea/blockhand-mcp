@@ -181,11 +181,17 @@ export async function sendKeepalive(state: HubState, timeoutMs = 3_000): Promise
   }
 }
 
-export async function requestHubShutdown(state: HubState): Promise<boolean> {
+/** Header a session sends with /shutdown so the hub can refuse a request from an older copy. */
+export const BUILD_HEADER = 'x-blockhand-build';
+
+export async function requestHubShutdown(state: HubState, requesterBuild?: string): Promise<boolean> {
   try {
     const response = await fetch(`http://127.0.0.1:${String(state.controlPort)}/shutdown`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${state.token}` },
+      headers: {
+        authorization: `Bearer ${state.token}`,
+        ...(requesterBuild === undefined ? {} : { [BUILD_HEADER]: requesterBuild }),
+      },
       signal: AbortSignal.timeout(1_500),
     });
     return response.ok;

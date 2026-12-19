@@ -71,12 +71,20 @@ async function attach(hub: HubHandle, token = hub.state.token): Promise<Client> 
   return client;
 }
 
-async function control(hub: HubHandle, path: string, method = 'GET', token = hub.state.token): Promise<Response> {
+async function control(
+  hub: HubHandle,
+  path: string,
+  method = 'GET',
+  token = hub.state.token,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
   return await fetch(`http://127.0.0.1:${String(hub.state.controlPort)}${path}`, {
     method,
-    headers: { authorization: `Bearer ${token}` },
+    headers: { authorization: `Bearer ${token}`, ...extraHeaders },
   });
 }
+
+const NEWER = { 'x-blockhand-build': '9.9.9+ffffffffffffffff' };
 
 function text(result: unknown): string {
   const content = (result as { readonly content?: ReadonlyArray<{ readonly text?: string }> }).content ?? [];
@@ -160,9 +168,9 @@ describe('shared hub', { timeout: 20_000 }, () => {
   it('never shuts down while the game is connected', async () => {
     const fake = createFakeConnection();
     const hub = await start(fake);
-    expect((await control(hub, '/shutdown', 'POST')).status).toBe(409);
+    expect((await control(hub, '/shutdown', 'POST', hub.state.token, NEWER)).status).toBe(409);
     fake.setConnected(false);
-    expect((await control(hub, '/shutdown', 'POST')).status).toBe(200);
+    expect((await control(hub, '/shutdown', 'POST', hub.state.token, NEWER)).status).toBe(200);
     await hub.closed;
     expect(existsSync(join(dir, 'hub.json'))).toBe(false);
   });
@@ -173,6 +181,24 @@ describe('shared hub', { timeout: 20_000 }, () => {
     expect(refused.status).toBe(409);
     expect(await refused.json()).toMatchObject({ reason: 'game-connected', hint: expect.stringContaining('force=1') });
     expect((await control(hub, '/shutdown?force=1', 'POST')).status).toBe(200);
+    await hub.closed;
+  });
+
+  it('refuses to be replaced by an older or identical build, or by an unidentified request while it is current', async () => {
+    const hub = await start(createFakeConnection({ connected: false }), { idleMs: 60_000 }, () => null);
+    for (const headers of [{ 'x-blockhand-build': '0.0.1+aaaaaaaaaaaaaaaa' }, { 'x-blockhand-build': hub.state.build }, {}]) {
+      const refused = await control(hub, '/shutdown', 'POST', hub.state.token, headers);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ reason: 'not-newer' });
+    }
+    expect(hub.closeReason()).toBeNull();
+  });
+
+  it('accepts an unidentified request when it is itself older than the build on disk', async () => {
+    const hub = await start(createFakeConnection({ connected: false }), { idleMs: 60_000 }, () => '9.9.9+eeeeeeeeeeeeeeee');
+    // The housekeeping retirement may win the race; either way the hub ends up closed.
+    const response = await control(hub, '/shutdown', 'POST').catch(() => null);
+    expect([200, null]).toContain(response?.status ?? null);
     await hub.closed;
   });
 

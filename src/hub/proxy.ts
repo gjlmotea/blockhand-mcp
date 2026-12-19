@@ -83,7 +83,10 @@ export async function ensureHub(settings: HubSettings, version: string, wsPort: 
         log('info', 'shared hub runs an older build; keeping it while the game is connected', { hubBuild: health.build });
         return current;
       }
-      await requestHubShutdown(current);
+      if (!(await requestHubShutdown(current, buildId(version)))) {
+        log('info', 'shared hub declined to be replaced; using it', { hubBuild: health.build });
+        return current;
+      }
       await waitUntil(async () => (await fetchHealth(current, 500)) === null, 5_000);
       replacedOld = true;
     }

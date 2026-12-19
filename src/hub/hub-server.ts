@@ -12,6 +12,7 @@ import type { MinecraftConnection } from '../ports/minecraft-connection.js';
 import { createMcpServer } from '../server/create-server.js';
 import { spawnHub } from './proxy.js';
 import {
+  BUILD_HEADER,
   buildId,
   diskBuildId,
   newToken,
@@ -185,6 +186,22 @@ export async function startHub(options: {
       const force = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams.get('force') === '1';
       if (runtime.service.status().connected && !force) {
         sendJson(response, 409, { ok: false, reason: 'game-connected', hint: 'POST /shutdown?force=1 drops the game connection; the player then types /connect again' });
+        return;
+      }
+      // Only a newer build may replace this hub. A session that says which build it runs must be
+      // newer; a request that does not say (an older copy, or a person) is honoured only when this
+      // hub is itself older than the build on disk. Without this, sessions still running old code
+      // in memory replaced every new hub with another new hub, about four times a minute.
+      const requesterHeader = request.headers[BUILD_HEADER];
+      const requester = Array.isArray(requesterHeader) ? requesterHeader[0] : requesterHeader;
+      const newerThanThisHub = requester !== undefined ? shouldRetireFor(state.build, requester) : shouldRetireFor(state.build, readDiskBuild());
+      if (!force && !newerThanThisHub) {
+        sendJson(response, 409, {
+          ok: false,
+          reason: 'not-newer',
+          build: state.build,
+          hint: 'Only a newer build replaces this hub; attach to it instead. POST /shutdown?force=1 restarts it anyway.',
+        });
         return;
       }
       if (lock.holder !== null) {
